@@ -24,7 +24,7 @@
     "copyright": "AR Corporate",
     "directories": { "buildResources": "build", "output": "release" },
     "files": ["main.cjs", "splash.html", "offline.html", "splash-logo.png"],
-    "publish": [{ "provider": "github", "releaseType": "draft" }],
+    "publish": [{ "provider": "github", "owner": "ahmedselah33-hash", "repo": "ar-shift-desktop", "releaseType": "draft" }],
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
       "artifactName": "AR-Shift-Setup.${ext}",
