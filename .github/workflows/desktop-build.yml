@@ -33,6 +33,7 @@ jobs:
       contents: write # create the draft release on tag builds
     strategy:
       fail-fast: false
+      max-parallel: 1 # one at a time, so both installers land in the same draft release
       matrix:
         include:
           - { name: Windows, os: windows-latest, script: "dist:win" }
