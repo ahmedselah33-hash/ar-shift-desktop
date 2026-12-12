@@ -1,0 +1,107 @@
+# Builds the AR Shift desktop installers. Independent of the website deploy and
+# of every other AR project: it only reads the desktop/ folder.
+#
+# - Run manually ("Run workflow"): builds AR-Shift-Setup.exe and AR-Shift.dmg and
+#   attaches them to the run. Nothing is released.
+# - Push a tag like desktop-v3.1.0: also uploads them to a DRAFT GitHub release.
+#   Installed copies only see an update after a person publishes that draft.
+#
+# Optional signing secrets (Settings > Secrets and variables > Actions):
+#   WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD           Windows code-signing certificate
+#   MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD           Apple Developer ID certificate
+#   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID   Apple notarization
+# Without them the installers are built unsigned.
+name: Desktop installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # create the draft release on tag builds
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, script: "dist:win" }
+          - { name: macOS, os: macos-latest, script: "dist:mac" }
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Tag must match the desktop version
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "desktop-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match desktop/package.json version $version" >&2
+            exit 1
+          fi
+
+      - name: Signing setup
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Pass a value on only when it is set; empty values break the build.
+          put() { if [ -n "$2" ]; then { echo "$1<<__EOV__"; echo "$2"; echo "__EOV__"; } >> "$GITHUB_ENV"; fi; }
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            put CSC_LINK "$WIN_CSC_LINK"; put CSC_KEY_PASSWORD "$WIN_CSC_KEY_PASSWORD"
+            [ -n "$WIN_CSC_LINK" ] || echo "::warning::Windows installer will be unsigned"
+          else
+            put CSC_LINK "$MAC_CSC_LINK"; put CSC_KEY_PASSWORD "$MAC_CSC_KEY_PASSWORD"
+            put APPLE_ID "$APPLE_ID"; put APPLE_APP_SPECIFIC_PASSWORD "$APPLE_APP_SPECIFIC_PASSWORD"; put APPLE_TEAM_ID "$APPLE_TEAM_ID"
+            if [ -z "$MAC_CSC_LINK" ]; then
+              echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+              echo "::warning::macOS installer will be unsigned; automatic updates on Mac need a signed build"
+            fi
+          fi
+
+      - name: Build installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            npm run "${{ matrix.script }}" -- --publish always
+          else
+            npm run "${{ matrix.script }}" -- --publish never
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AR-Shift-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            desktop/release/AR-Shift-Setup.exe
+            desktop/release/AR-Shift.dmg
